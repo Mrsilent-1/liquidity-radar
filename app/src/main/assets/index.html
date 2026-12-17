@@ -88,6 +88,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       <button id="zOut" aria-label="تصغير">−</button>
       <button id="cen" aria-label="توسيط السعر">⌖</button>
       <button id="spd" aria-label="سرعة الزمن" class="num">2x</button>
+      <button id="spotB" class="num" hidden aria-label="سعر السبوت أو سعر العقد" style="width:auto;padding:0 10px;font-size:13px">SPOT</button>
     </div>
   </div>
   <div class="pane" id="p-fp"><canvas id="fpc" dir="ltr" aria-label="رسم فوتبرنت"></canvas></div>
@@ -131,16 +132,16 @@ const SYMS={BTCUSDT:{fut:0,demo:98000,unit:.35,btn:'bBTC'},ETHUSDT:{fut:0,demo:3
 function plan(){
   const s=S.sym.toLowerCase();
   if(SYMS[S.sym].fut)return {rest:['https://fapi.binance.com/fapi/v1'],depth:1000,
-    ws:[[`wss://fstream.binance.com/public/stream?streams=${s}@depth@100ms`,`wss://fstream.binance.com/market/stream?streams=${s}@aggTrade/${s}@miniTicker`]]};
+    ws:[[`wss://fstream.binance.com/public/stream?streams=${s}@depth@100ms`,`wss://fstream.binance.com/market/stream?streams=${s}@aggTrade/${s}@miniTicker/${s}@markPrice@1s`]]};
   return {rest:['https://data-api.binance.vision/api/v3','https://api.binance.com/api/v3'],depth:5000,
     ws:['wss://data-stream.binance.vision','wss://stream.binance.com:9443'].map(h=>[`${h}/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@miniTicker`])};
 }
 
 const S={sym:'BTCUSDT',tick:0,bids:new Map(),asks:new Map(),snap:false,luid:0,buf:[],tbuf:[],
   cols:[],cur:null,last:0,open24:0,cvd:0,cvdMax:1,prof:new Map(),fp:[],tape:[],recent:[],
-  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,socks:[],demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
-try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:SYMS[p.sym]?p.sym:S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW})}catch(e){}
-const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW}))}catch(e){}};
+  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,socks:[],idx:0,basis:0,spot:true,demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
+try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:SYMS[p.sym]?p.sym:S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW,spot:p.spot!==false})}catch(e){}
+const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW,spot:S.spot}))}catch(e){}};
 
 let dirty=true,tapeDirty=true;
 const niceTick=p=>{const raw=p*0.00008,e=10**Math.floor(Math.log10(raw)),m=raw/e;return Number(((m<1.5?1:m<3.5?2:m<7.5?5:10)*e).toPrecision(6))};
@@ -151,10 +152,11 @@ const fs=q=>q>=1e3?(q/1e3).toFixed(1)+'k':q>=100?q.toFixed(0):q>=10?q.toFixed(1)
 const fusd=v=>v>=1e6?'$'+(v/1e6).toFixed(2)+'M':'$'+(v/1e3).toFixed(0)+'k';
 const hms=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false});
 const hm=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false,hour:'2-digit',minute:'2-digit'});
+const adj=p=>S.spot&&SYMS[S.sym].fut&&S.idx?p-S.basis:p;
 const newCol=()=>({buy:0,sell:0,pv:0,p:0,liq:null,base:0,cvd:0,T:0});
 
 function reset(){
-  Object.assign(S,{tick:0,snap:false,luid:0,buf:[],tbuf:[],cols:[],cur:newCol(),last:0,open24:0,cvd:0,cvdMax:1,fp:[],tape:[],recent:[],bb:0,ba:0,off:0,shown:0});
+  Object.assign(S,{idx:0,basis:0,tick:0,snap:false,luid:0,buf:[],tbuf:[],cols:[],cur:newCol(),last:0,open24:0,cvd:0,cvdMax:1,fp:[],tape:[],recent:[],bb:0,ba:0,off:0,shown:0});
   S.bids.clear();S.asks.clear();S.prof.clear();S.bookB=new Map();S.bookA=new Map();
   tapeDirty=true;dirty=true;
 }
@@ -211,6 +213,7 @@ function onMsg(e){
   const m=JSON.parse(e.data),st=m.stream||'',d=m.data;if(!d)return;
   if(st.endsWith('@aggTrade')){const t=[+d.p,+d.q,!d.m,d.T];if(S.tbuf)S.tbuf.push(t);else onTrade(...t)}
   else if(st.endsWith('@miniTicker'))S.open24=+d.o;
+  else if(st.includes('@markPrice'))S.idx=+d.i;
   else if(d.b)onDepth(d);
 }
 function connect(){
@@ -258,6 +261,7 @@ function startDemo(){
       if(Math.abs(w.p-p)<t*.6)w.q*=0.93;
       (w.p<p?S.bids:S.asks).set(+w.p.toFixed(2),w.q);
     }
+    if(cfg.fut)S.idx=p-5.6;
     const n=Math.floor(Math.random()*5);
     for(let i=0;i<n;i++){
       const buy=Math.random()<0.5+drift*0.6,big=Math.random()<0.02;
@@ -282,6 +286,7 @@ function sample(){
   S.cols.push(c);if(S.cols.length>MAXC)S.cols.shift();S.cur=newCol();
   if(++S.pc%20===0){const lo=ref*.92,hi=ref*1.08;for(const p of [...S.bids.keys()])if(p<lo)S.bids.delete(p);for(const p of [...S.asks.keys()])if(p>hi)S.asks.delete(p)}
   const now=Date.now();while(S.recent.length&&S.recent[0][0]<now-60000)S.recent.shift();
+  if(S.idx&&S.last){const b=S.last-S.idx;S.basis=S.basis?S.basis*.9+b*.1:b}
   gauges();dirty=true;
 }
 
@@ -383,12 +388,12 @@ function drawHeat(){
   for(const [gb,side,q] of grp){const y=(topB-gb)*rowH,h=step*rowH;
     x.fillStyle=side==='a'?'rgba(239,68,68,.13)':'rgba(34,197,94,.13)';x.fillRect(PW+1,y,LW-1,h-.5);
     if(q&&gm){x.fillStyle=side==='a'?'rgba(239,68,68,.55)':'rgba(34,197,94,.55)';x.fillRect(W-q/gm*(LW*.5),y+1,q/gm*(LW*.5),h-2)}
-    if(h>=11){x.fillStyle='#93a1ae';x.textAlign='left';x.fillText(((gb-step+1)*t).toFixed(dp),PW+5,y+h/2+3.5);
+    if(h>=11){x.fillStyle='#93a1ae';x.textAlign='left';x.fillText(adj((gb-step+1)*t).toFixed(dp),PW+5,y+h/2+3.5);
       if(q){x.fillStyle='#e6edf3';x.textAlign='right';x.fillText(fq(q),W-4,y+h/2+3.5)}}}
   // price tag
   const ph=17,py=Math.max(0,Math.min(H-ph,yl-ph/2));
   x.fillStyle='#0b0f14';x.fillRect(PW+1,py,LW-2,ph);x.strokeStyle='#22c55e';x.lineWidth=1.5;x.strokeRect(PW+1.5,py+.5,LW-3,ph-1);
-  x.fillStyle='#4ade80';x.font=`600 11px ${MONO}`;x.textAlign='center';x.fillText(last.toFixed(Math.max(dp,1)),PW+LW/2,py+12.5);
+  x.fillStyle='#4ade80';x.font=`600 11px ${MONO}`;x.textAlign='center';x.fillText(adj(last).toFixed(Math.max(dp,1)),PW+LW/2,py+12.5);
   x.fillStyle='#1e2935';x.fillRect(PW,0,1,H);
 }
 
@@ -443,27 +448,27 @@ function drawFP(){
   });
   const AXx=W-AX;x.fillStyle='#0d131a';x.fillRect(AXx,0,AX,H);x.fillStyle='#1e2935';x.fillRect(AXx,0,1,H);
   const every=Math.max(1,Math.ceil(13/rh));x.font=`10px ${MONO}`;x.textAlign='left';x.fillStyle='#93a1ae';
-  for(let g=hb;g>=lb;g--){if((hb-g)%every)continue;x.fillText((g*ft).toFixed(dp),AXx+5,y0+(hb-g)*rh+rh/2+3.5)}
+  for(let g=hb;g>=lb;g--){if((hb-g)%every)continue;x.fillText(adj(g*ft).toFixed(dp),AXx+5,y0+(hb-g)*rh+rh/2+3.5)}
   if(S.last){const y=yP(S.last);x.strokeStyle='rgba(255,255,255,.45)';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y);x.lineTo(AXx,y);x.stroke();x.setLineDash([]);
-    x.fillStyle='#22c55e';x.fillRect(AXx+1,y-8,AX-1,16);x.fillStyle='#04140a';x.font=`600 10.5px ${MONO}`;x.fillText(S.last.toFixed(Math.max(dec(S.tick),1)),AXx+4,y+4)}
+    x.fillStyle='#22c55e';x.fillRect(AXx+1,y-8,AX-1,16);x.fillStyle='#04140a';x.font=`600 10.5px ${MONO}`;x.fillText(adj(S.last).toFixed(Math.max(dec(S.tick),1)),AXx+4,y+4)}
 }
 
 /* ---------- tape ---------- */
 function renderTape(){
   tapeDirty=false;const L=S.tape.filter(x=>x.p*x.q>=S.thr).slice(0,120);
-  $('tlist').innerHTML=L.length?L.map(x=>{const v=x.p*x.q;return `<div class="tr${v>=S.thr*4?' big':''}"><span class="num" style="color:var(--dim)">${hms(x.T)}</span><span class="s ${x.buy?'b':'x'}">${x.buy?'شراء':'بيع'}</span><span class="num">${x.p.toFixed(2)}</span><span class="num">${fq(x.q)} ${S.sym==='XAUUSDT'?'oz':S.sym.slice(0,3)}</span><span class="num v">${fusd(v)}</span></div>`}).join('')
+  $('tlist').innerHTML=L.length?L.map(x=>{const v=x.p*x.q;return `<div class="tr${v>=S.thr*4?' big':''}"><span class="num" style="color:var(--dim)">${hms(x.T)}</span><span class="s ${x.buy?'b':'x'}">${x.buy?'شراء':'بيع'}</span><span class="num">${adj(x.p).toFixed(2)}</span><span class="num">${fq(x.q)} ${S.sym==='XAUUSDT'?'oz':S.sym.slice(0,3)}</span><span class="num v">${fusd(v)}</span></div>`}).join('')
     :'<div class="empty">لا توجد صفقات بهذا الحجم بعد</div>';
 }
 
 /* ---------- header ---------- */
 function drawHeader(){
   if(!S.last)return;const el=$('price');
-  if(S.last!==S.shown){el.style.color=S.last>S.shown?'#4ade80':S.last<S.shown?'#f87171':'';S.shown=S.last;el.textContent=S.last.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
-  if(S.open24){const ch=(S.last/S.open24-1)*100,s=$('sub');s.textContent=(ch>=0?'+':'')+ch.toFixed(2)+'%  24h';s.style.color=ch>=0?'#4ade80':'#f87171'}
+  if(S.last!==S.shown){el.style.color=S.last>S.shown?'#4ade80':S.last<S.shown?'#f87171':'';S.shown=S.last;el.textContent=adj(S.last).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+  if(S.open24){const ch=(S.last/S.open24-1)*100,s=$('sub');s.textContent=(ch>=0?'+':'')+ch.toFixed(2)+'%  24h'+(SYMS[S.sym].fut&&S.idx?(S.spot?' · سبوت':''):'');s.style.color=ch>=0?'#4ade80':'#f87171'}
 }
 
 /* ---------- UI ---------- */
-function setSym(s){S.sym=s;save();for(const k in SYMS)$(SYMS[k].btn).setAttribute('aria-pressed',k===s);$('price').textContent='—';$('sub').textContent='—';S.demo?startDemo():connect()}
+function setSym(s){S.sym=s;save();spotUI();for(const k in SYMS)$(SYMS[k].btn).setAttribute('aria-pressed',k===s);$('price').textContent='—';$('sub').textContent='—';S.demo?startDemo():connect()}
 for(const k in SYMS)$(SYMS[k].btn).onclick=()=>S.sym!==k&&setSym(k);
 for(const id of ['heat','fp','tape'])$('t-'+id).onclick=()=>{S.tab=id;for(const o of ['heat','fp','tape']){$('t-'+o).setAttribute('aria-selected',o===id);$('p-'+o).classList.toggle('on',o===id)}dirty=true;tapeDirty=true;if(id==='tape')renderTape()};
 $('zIn').onclick=()=>{S.zoom=Math.max(20,S.zoom*.75);save();dirty=true};
@@ -472,6 +477,9 @@ $('cen').onclick=()=>{S.off=0;dirty=true};
 const SP=[1,2,4];$('spd').textContent=S.colW+'x';
 $('spd').onclick=()=>{S.colW=SP[(SP.indexOf(S.colW)+1)%SP.length];$('spd').textContent=S.colW+'x';save();dirty=true};
 document.querySelectorAll('.thr button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.t===S.thr);b.onclick=()=>{S.thr=+b.dataset.t;save();document.querySelectorAll('.thr button').forEach(o=>o.setAttribute('aria-pressed',o===b));renderTape();gauges()}});
+const spotUI=()=>{const b=$('spotB');b.hidden=!SYMS[S.sym].fut;b.textContent=S.spot?'SPOT':'PERP';b.style.color=S.spot?'var(--y)':'';b.style.borderColor=S.spot?'var(--y)':''};
+$('spotB').onclick=()=>{S.spot=!S.spot;save();spotUI();S.shown=0;dirty=true;tapeDirty=true};
+spotUI();
 $('retry').onclick=connect;$('demoBtn').onclick=startDemo;
 
 // drag to pan price, double-tap to re-centre
