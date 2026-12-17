@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>رادار السيولة</title>
-<meta name="claude:search" content="A dark mobile order-flow trading screen for Bitcoin and Ethereum, similar to Bookmap. It shows a live liquidity heatmap of the order book, trade bubbles, a price ladder, cumulative volume delta, a footprint chart and a big-trades tape, using free Binance market data.">
+<meta name="claude:search" content="A dark mobile order-flow trading screen for Bitcoin, Ethereum and gold, similar to Bookmap. It shows a live liquidity heatmap of the order book, trade bubbles, a price ladder, cumulative volume delta, a footprint chart and a big-trades tape, using free Binance market data.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -25,7 +25,7 @@ button:focus-visible{outline:2px solid var(--c);outline-offset:2px}
 <style>
 header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
 .seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px}
-.seg button{min-height:38px;padding:0 14px;border-radius:7px;font-weight:600;color:var(--dim);font-family:"IBM Plex Mono",monospace}
+.seg button{min-height:38px;padding:0 11px;border-radius:7px;font-weight:600;color:var(--dim);font-family:"IBM Plex Mono",monospace}
 .seg button[aria-pressed=true]{background:#1f2b38;color:var(--ink)}
 .st{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);white-space:nowrap}
 .dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
@@ -42,6 +42,7 @@ nav button[aria-selected=true]{background:#16202b;color:var(--ink);box-shadow:in
   <div class="seg" role="group" aria-label="العملة">
     <button id="bBTC" aria-pressed="true">BTC</button>
     <button id="bETH" aria-pressed="false">ETH</button>
+    <button id="bXAU" aria-pressed="false">ذهب</button>
   </div>
   <div class="st"><span class="dot" id="dot"></span><span id="stx">جارٍ الاتصال…</span></div>
   <div class="px"><div id="price" class="num">—</div><div id="sub" class="num">—</div></div>
@@ -95,7 +96,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       <button data-t="25000">25k$</button><button data-t="50000">50k$</button><button data-t="100000">100k$</button><button data-t="250000">250k$</button>
     </div>
     <div id="tlist"></div>
-    <div class="foot">أداة تعليمية، وليست نصيحة استثمارية. البيانات مجانية من سوق Binance الفوري (Spot).</div>
+    <div class="foot">أداة تعليمية، وليست نصيحة استثمارية. البيانات مجانية من Binance: السوق الفوري لـ BTC وETH، وعقد الذهب الدائم XAUUSDT.</div>
   </div>
   <div id="fail" hidden>
     <div>
@@ -126,13 +127,19 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 const $=id=>document.getElementById(id);
 const MONO='"IBM Plex Mono",ui-monospace,monospace';
 const R=300, MAXC=1400, SAMPLE=500;
-const HOSTS_WS=['wss://data-stream.binance.vision','wss://stream.binance.com:9443'];
-const HOSTS_REST=['https://data-api.binance.vision','https://api.binance.com'];
+const SYMS={BTCUSDT:{fut:0,demo:98000,unit:.35,btn:'bBTC'},ETHUSDT:{fut:0,demo:3600,unit:6,btn:'bETH'},XAUUSDT:{fut:1,demo:4200,unit:4,btn:'bXAU'}};
+function plan(){
+  const s=S.sym.toLowerCase();
+  if(SYMS[S.sym].fut)return {rest:['https://fapi.binance.com/fapi/v1'],depth:1000,
+    ws:[[`wss://fstream.binance.com/public/stream?streams=${s}@depth@100ms`,`wss://fstream.binance.com/market/stream?streams=${s}@aggTrade/${s}@miniTicker`]]};
+  return {rest:['https://data-api.binance.vision/api/v3','https://api.binance.com/api/v3'],depth:5000,
+    ws:['wss://data-stream.binance.vision','wss://stream.binance.com:9443'].map(h=>[`${h}/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@miniTicker`])};
+}
 
 const S={sym:'BTCUSDT',tick:0,bids:new Map(),asks:new Map(),snap:false,luid:0,buf:[],tbuf:[],
   cols:[],cur:null,last:0,open24:0,cvd:0,cvdMax:1,prof:new Map(),fp:[],tape:[],recent:[],
-  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,ws:null,demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
-try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:p.sym||S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW})}catch(e){}
+  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,socks:[],demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
+try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:SYMS[p.sym]?p.sym:S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW})}catch(e){}
 const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW}))}catch(e){}};
 
 let dirty=true,tapeDirty=true;
@@ -178,20 +185,20 @@ function onTrade(p,q,buy,T,live=true){
   dirty=true;
 }
 async function getJSON(path){
-  for(const h of HOSTS_REST){
+  for(const h of plan().rest){
     try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),6000);
       const r=await fetch(h+path,{signal:ac.signal});clearTimeout(to);if(r.ok)return await r.json()}catch(e){}
   }
   return null;
 }
 async function snapshot(gen){
-  const j=await getJSON(`/api/v3/depth?symbol=${S.sym}&limit=5000`);
+  const j=await getJSON(`/depth?symbol=${S.sym}&limit=${plan().depth}`);
   if(gen!==S.gen)return;
   if(j){S.bids.clear();S.asks.clear();applyLv(S.bids,j.bids);applyLv(S.asks,j.asks);S.luid=j.lastUpdateId;if(!S.tick&&j.bids.length)S.tick=niceTick(+j.bids[0][0])}
   S.snap=true;const b=S.buf;S.buf=[];for(const d of b)onDepth(d);
 }
 async function seed(gen){
-  const arr=await getJSON(`/api/v3/aggTrades?symbol=${S.sym}&limit=1000`)||[];
+  const arr=await getJSON(`/aggTrades?symbol=${S.sym}&limit=1000`)||[];
   if(gen!==S.gen||!S.tbuf)return;
   const first=S.tbuf.length?S.tbuf[0][3]:Infinity;
   for(const x of arr)if(x.T<first)onTrade(+x.p,+x.q,!x.m,x.T,false);
@@ -199,27 +206,31 @@ async function seed(gen){
 }
 
 function status(t,cls){$('stx').textContent=t;$('dot').className='dot '+(cls||'')}
-function closeWS(){if(S.ws){S.ws.onclose=null;S.ws.onmessage=null;try{S.ws.close()}catch(e){}S.ws=null}}
+function closeWS(){for(const w of S.socks){w.onclose=null;w.onmessage=null;try{w.close()}catch(e){}}S.socks=[]}
+function onMsg(e){
+  const m=JSON.parse(e.data),st=m.stream||'',d=m.data;if(!d)return;
+  if(st.endsWith('@aggTrade')){const t=[+d.p,+d.q,!d.m,d.T];if(S.tbuf)S.tbuf.push(t);else onTrade(...t)}
+  else if(st.endsWith('@miniTicker'))S.open24=+d.o;
+  else if(d.b)onDepth(d);
+}
 function connect(){
   stopDemo();closeWS();S.gen++;const gen=S.gen;reset();$('fail').hidden=true;status('جارٍ الاتصال…');
-  const s=S.sym.toLowerCase(),path=`/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@miniTicker`;
-  let hi=0,opened=false;
+  const alts=plan().ws;let ai=0;
   const next=()=>{
     if(gen!==S.gen)return;
-    if(hi>=HOSTS_WS.length){status('غير متصل');$('fail').hidden=false;return}
-    let ws;try{ws=new WebSocket(HOSTS_WS[hi++]+path)}catch(e){return next()}
-    S.ws=ws;
-    const to=setTimeout(()=>{if(!opened){ws.onclose=null;try{ws.close()}catch(e){}next()}},7000);
-    ws.onopen=()=>{opened=true;clearTimeout(to);status('مباشر','on');snapshot(gen);seed(gen)};
-    ws.onmessage=e=>{
-      if(gen!==S.gen)return;
-      const m=JSON.parse(e.data),st=m.stream||'',d=m.data;
-      if(st.endsWith('@aggTrade')){const t=[+d.p,+d.q,!d.m,d.T];if(S.tbuf)S.tbuf.push(t);else onTrade(...t)}
-      else if(st.endsWith('@miniTicker'))S.open24=+d.o;
-      else if(d&&d.b)onDepth(d);
-    };
-    ws.onclose=()=>{clearTimeout(to);if(gen!==S.gen)return;
-      if(!opened)next();else{status('إعادة الاتصال…');setTimeout(()=>{if(gen===S.gen)connect()},2500)}};
+    closeWS();
+    if(ai>=alts.length){status('غير متصل');$('fail').hidden=false;return}
+    const urls=alts[ai++];let open=0,live=false,failed=false;
+    const fail=()=>{if(failed||gen!==S.gen)return;failed=true;clearTimeout(to);
+      if(!live)next();else{closeWS();status('إعادة الاتصال…');setTimeout(()=>{if(gen===S.gen)connect()},2500)}};
+    const to=setTimeout(()=>{if(!live)fail()},7000);
+    for(const u of urls){
+      let ws;try{ws=new WebSocket(u)}catch(e){fail();return}
+      S.socks.push(ws);
+      ws.onopen=()=>{if(++open===urls.length&&!live){live=true;clearTimeout(to);status('مباشر','on');snapshot(gen);seed(gen)}};
+      ws.onmessage=e=>{if(gen===S.gen)onMsg(e)};
+      ws.onclose=fail;
+    }
   };
   next();
 }
@@ -230,9 +241,9 @@ function stopDemo(){clearInterval(demoT);demoT=null;S.demo=false}
 function startDemo(){
   stopDemo();closeWS();S.gen++;reset();$('fail').hidden=true;
   S.demo=true;status('بيانات وهمية','demo');
-  const btc=S.sym==='BTCUSDT';let p=btc?98000:3600;const t=niceTick(p);
+  const cfg=SYMS[S.sym];let p=cfg.demo;const t=niceTick(p);
   S.tick=t;S.snap=true;S.tbuf=null;S.open24=p*0.985;
-  const unit=btc?0.35:6,walls=[];
+  const unit=cfg.unit,walls=[];
   for(let i=0;i<10;i++)walls.push({p:Math.round((p+(Math.random()*2-1)*40*t)/t)*t,q:unit*(25+Math.random()*60),life:200+Math.random()*900});
   let drift=0,tk=0;
   demoT=setInterval(()=>{
@@ -250,7 +261,7 @@ function startDemo(){
     const n=Math.floor(Math.random()*5);
     for(let i=0;i<n;i++){
       const buy=Math.random()<0.5+drift*0.6,big=Math.random()<0.02;
-      const q=unit*(big?8+Math.random()*25:-Math.log(Math.random())*0.6)*(btc?1:1);
+      const q=unit*(big?8+Math.random()*25:-Math.log(Math.random())*0.6);
       onTrade(+(p+(buy?1:-1)*Math.random()*t*.3).toFixed(2),q,buy,Date.now());
     }
   },100);
@@ -440,7 +451,7 @@ function drawFP(){
 /* ---------- tape ---------- */
 function renderTape(){
   tapeDirty=false;const L=S.tape.filter(x=>x.p*x.q>=S.thr).slice(0,120);
-  $('tlist').innerHTML=L.length?L.map(x=>{const v=x.p*x.q;return `<div class="tr${v>=S.thr*4?' big':''}"><span class="num" style="color:var(--dim)">${hms(x.T)}</span><span class="s ${x.buy?'b':'x'}">${x.buy?'شراء':'بيع'}</span><span class="num">${x.p.toFixed(2)}</span><span class="num">${fq(x.q)} ${S.sym.slice(0,3)}</span><span class="num v">${fusd(v)}</span></div>`}).join('')
+  $('tlist').innerHTML=L.length?L.map(x=>{const v=x.p*x.q;return `<div class="tr${v>=S.thr*4?' big':''}"><span class="num" style="color:var(--dim)">${hms(x.T)}</span><span class="s ${x.buy?'b':'x'}">${x.buy?'شراء':'بيع'}</span><span class="num">${x.p.toFixed(2)}</span><span class="num">${fq(x.q)} ${S.sym==='XAUUSDT'?'oz':S.sym.slice(0,3)}</span><span class="num v">${fusd(v)}</span></div>`}).join('')
     :'<div class="empty">لا توجد صفقات بهذا الحجم بعد</div>';
 }
 
@@ -452,9 +463,8 @@ function drawHeader(){
 }
 
 /* ---------- UI ---------- */
-function setSym(s){S.sym=s;save();$('bBTC').setAttribute('aria-pressed',s==='BTCUSDT');$('bETH').setAttribute('aria-pressed',s==='ETHUSDT');$('price').textContent='—';$('sub').textContent='—';S.demo?startDemo():connect()}
-$('bBTC').onclick=()=>S.sym!=='BTCUSDT'&&setSym('BTCUSDT');
-$('bETH').onclick=()=>S.sym!=='ETHUSDT'&&setSym('ETHUSDT');
+function setSym(s){S.sym=s;save();for(const k in SYMS)$(SYMS[k].btn).setAttribute('aria-pressed',k===s);$('price').textContent='—';$('sub').textContent='—';S.demo?startDemo():connect()}
+for(const k in SYMS)$(SYMS[k].btn).onclick=()=>S.sym!==k&&setSym(k);
 for(const id of ['heat','fp','tape'])$('t-'+id).onclick=()=>{S.tab=id;for(const o of ['heat','fp','tape']){$('t-'+o).setAttribute('aria-selected',o===id);$('p-'+o).classList.toggle('on',o===id)}dirty=true;tapeDirty=true;if(id==='tape')renderTape()};
 $('zIn').onclick=()=>{S.zoom=Math.max(20,S.zoom*.75);save();dirty=true};
 $('zOut').onclick=()=>{S.zoom=Math.min(400,S.zoom*1.33);save();dirty=true};
@@ -478,7 +488,7 @@ requestAnimationFrame(loop);
 setInterval(sample,SAMPLE);
 setInterval(()=>{if(S.tab==='tape'&&tapeDirty)renderTape()},1000);
 
-$('bBTC').setAttribute('aria-pressed',S.sym==='BTCUSDT');$('bETH').setAttribute('aria-pressed',S.sym==='ETHUSDT');
+for(const k in SYMS)$(SYMS[k].btn).setAttribute('aria-pressed',k===S.sym);
 if(new URLSearchParams(location.search).has('demo'))startDemo();else connect();
 }
 </script>
