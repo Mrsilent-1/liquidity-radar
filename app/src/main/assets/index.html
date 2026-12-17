@@ -61,7 +61,12 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
 .tools{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;direction:ltr}
 .tools button{width:42px;height:42px;border-radius:10px;background:rgba(17,24,33,.85);border:1px solid var(--line);font-size:17px;font-weight:600}
 #fail{position:absolute;inset:0;display:grid;place-items:center;background:rgba(11,15,20,.92);padding:24px;text-align:center;z-index:5}
-#fail[hidden]{display:none}
+#fail[hidden],#cal[hidden]{display:none}
+#cal{position:absolute;inset:0;display:grid;place-items:center;background:rgba(11,15,20,.88);padding:20px;z-index:6}
+#calF{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;width:100%;max-width:360px;text-align:center}
+#calF h2{margin:0 0 6px;font-size:18px}#calF p{margin:0 0 12px;color:var(--dim);font-size:14px}
+#calIn{width:100%;font-size:20px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:center}
+#calIn:focus{outline:2px solid var(--y)}
 #fail h2{margin:0 0 8px;font-size:19px}
 #fail p{margin:0 0 18px;color:var(--dim);max-width:34ch}
 .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
@@ -89,6 +94,7 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
       <button id="cen" aria-label="توسيط السعر">⌖</button>
       <button id="spd" aria-label="سرعة الزمن" class="num">2x</button>
       <button id="spotB" class="num" hidden aria-label="سعر السبوت أو سعر العقد" style="width:auto;padding:0 10px;font-size:13px">SPOT</button>
+      <button id="calB" class="num" hidden aria-label="معايرة مع سعر MT5" style="width:auto;padding:0 10px;font-size:13px">MT5</button>
     </div>
   </div>
   <div class="pane" id="p-fp"><canvas id="fpc" dir="ltr" aria-label="رسم فوتبرنت"></canvas></div>
@@ -98,6 +104,15 @@ canvas{display:block;width:100%;height:100%;touch-action:none}
     </div>
     <div id="tlist"></div>
     <div class="foot">أداة تعليمية، وليست نصيحة استثمارية. البيانات مجانية من Binance: السوق الفوري لـ BTC وETH، وعقد الذهب الدائم XAUUSDT.</div>
+  </div>
+  <div id="cal" hidden role="dialog" aria-labelledby="calH">
+    <form id="calF">
+      <h2 id="calH">مطابقة السعر مع MT5</h2>
+      <p>اكتب سعر <b>SELL</b> الظاهر في MT5 الآن. سيحسب التطبيق الفرق ويطبّقه على كل الأسعار.</p>
+      <input id="calIn" type="text" inputmode="decimal" autocomplete="off" class="num" placeholder="3667.00">
+      <p id="calInfo" class="num" style="font-size:12px;margin:8px 0 14px"></p>
+      <div class="btns"><button class="pri" type="submit">حفظ</button><button type="button" id="calClr">إزالة المعايرة</button><button type="button" id="calX">إغلاق</button></div>
+    </form>
   </div>
   <div id="fail" hidden>
     <div>
@@ -139,9 +154,9 @@ function plan(){
 
 const S={sym:'BTCUSDT',tick:0,bids:new Map(),asks:new Map(),snap:false,luid:0,buf:[],tbuf:[],
   cols:[],cur:null,last:0,open24:0,cvd:0,cvdMax:1,prof:new Map(),fp:[],tape:[],recent:[],
-  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,socks:[],idx:0,basis:0,spot:true,demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
-try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:SYMS[p.sym]?p.sym:S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW,spot:p.spot!==false})}catch(e){}
-const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW,spot:S.spot}))}catch(e){}};
+  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,socks:[],idx:0,basis:0,spot:true,cal:{},lastMsg:0,demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
+try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:SYMS[p.sym]?p.sym:S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW,spot:p.spot!==false,cal:p.cal||{}})}catch(e){}
+const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW,spot:S.spot,cal:S.cal}))}catch(e){}};
 
 let dirty=true,tapeDirty=true;
 const niceTick=p=>{const raw=p*0.00008,e=10**Math.floor(Math.log10(raw)),m=raw/e;return Number(((m<1.5?1:m<3.5?2:m<7.5?5:10)*e).toPrecision(6))};
@@ -152,7 +167,8 @@ const fs=q=>q>=1e3?(q/1e3).toFixed(1)+'k':q>=100?q.toFixed(0):q>=10?q.toFixed(1)
 const fusd=v=>v>=1e6?'$'+(v/1e6).toFixed(2)+'M':'$'+(v/1e3).toFixed(0)+'k';
 const hms=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false});
 const hm=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false,hour:'2-digit',minute:'2-digit'});
-const adj=p=>S.spot&&SYMS[S.sym].fut&&S.idx?p-S.basis:p;
+const calOf=()=>SYMS[S.sym].fut?S.cal[S.sym]:null;
+const adj=p=>{const c=calOf();if(c)return p+c.off;return S.spot&&SYMS[S.sym].fut&&S.idx?p-S.basis:p};
 const newCol=()=>({buy:0,sell:0,pv:0,p:0,liq:null,base:0,cvd:0,T:0});
 
 function reset(){
@@ -210,6 +226,7 @@ async function seed(gen){
 function status(t,cls){$('stx').textContent=t;$('dot').className='dot '+(cls||'')}
 function closeWS(){for(const w of S.socks){w.onclose=null;w.onmessage=null;try{w.close()}catch(e){}}S.socks=[]}
 function onMsg(e){
+  S.lastMsg=Date.now();
   const m=JSON.parse(e.data),st=m.stream||'',d=m.data;if(!d)return;
   if(st.endsWith('@aggTrade')){const t=[+d.p,+d.q,!d.m,d.T];if(S.tbuf)S.tbuf.push(t);else onTrade(...t)}
   else if(st.endsWith('@miniTicker'))S.open24=+d.o;
@@ -464,7 +481,7 @@ function renderTape(){
 function drawHeader(){
   if(!S.last)return;const el=$('price');
   if(S.last!==S.shown){el.style.color=S.last>S.shown?'#4ade80':S.last<S.shown?'#f87171':'';S.shown=S.last;el.textContent=adj(S.last).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
-  if(S.open24){const ch=(S.last/S.open24-1)*100,s=$('sub');s.textContent=(ch>=0?'+':'')+ch.toFixed(2)+'%  24h'+(SYMS[S.sym].fut&&S.idx?(S.spot?' · سبوت':''):'');s.style.color=ch>=0?'#4ade80':'#f87171'}
+  if(S.open24){const ch=(S.last/S.open24-1)*100,s=$('sub');s.textContent=(ch>=0?'+':'')+ch.toFixed(2)+'%  24h'+(calOf()?' · MT5':SYMS[S.sym].fut&&S.idx?(S.spot?' · سبوت':''):'');s.style.color=ch>=0?'#4ade80':'#f87171'}
 }
 
 /* ---------- UI ---------- */
@@ -477,10 +494,23 @@ $('cen').onclick=()=>{S.off=0;dirty=true};
 const SP=[1,2,4];$('spd').textContent=S.colW+'x';
 $('spd').onclick=()=>{S.colW=SP[(SP.indexOf(S.colW)+1)%SP.length];$('spd').textContent=S.colW+'x';save();dirty=true};
 document.querySelectorAll('.thr button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.t===S.thr);b.onclick=()=>{S.thr=+b.dataset.t;save();document.querySelectorAll('.thr button').forEach(o=>o.setAttribute('aria-pressed',o===b));renderTape();gauges()}});
-const spotUI=()=>{const b=$('spotB');b.hidden=!SYMS[S.sym].fut;b.textContent=S.spot?'SPOT':'PERP';b.style.color=S.spot?'var(--y)':'';b.style.borderColor=S.spot?'var(--y)':''};
+const spotUI=()=>{const b=$('spotB'),c=$('calB'),on=!!calOf();c.hidden=!SYMS[S.sym].fut;c.style.color=on?'var(--y)':'';c.style.borderColor=on?'var(--y)':'';b.hidden=!SYMS[S.sym].fut||on;b.textContent=S.spot?'SPOT':'PERP';b.style.color=S.spot?'var(--y)':'';b.style.borderColor=S.spot?'var(--y)':''};
 $('spotB').onclick=()=>{S.spot=!S.spot;save();spotUI();S.shown=0;dirty=true;tapeDirty=true};
 spotUI();
-$('retry').onclick=connect;$('demoBtn').onclick=startDemo;
+$('retry').onclick=connect;
+const calInfo=()=>{const c=calOf(),m=c?Math.round((Date.now()-c.t)/60000):0;
+  $('calInfo').textContent=c?`الفرق الحالي: ${c.off>=0?'+':''}${c.off.toFixed(2)} · منذ ${m} د`:(S.last?`سعر العقد الآن: ${S.last.toFixed(2)}`:'بانتظار السعر…')};
+$('calB').onclick=()=>{$('calIn').value='';calInfo();$('cal').hidden=false;setTimeout(()=>$('calIn').focus(),50)};
+$('calX').onclick=()=>$('cal').hidden=true;
+$('calClr').onclick=()=>{delete S.cal[S.sym];save();spotUI();S.shown=0;dirty=tapeDirty=true;$('cal').hidden=true};
+$('calF').addEventListener('submit',e=>{e.preventDefault();const v=parseFloat($('calIn').value.replace(',','.'));
+  if(!S.last||!(v>0)||Math.abs(v/S.last-1)>.05){$('calInfo').textContent='اكتب سعرًا صحيحًا قريبًا من السعر الحالي';return}
+  S.cal[S.sym]={off:v-S.last,t:Date.now()};save();spotUI();S.shown=0;dirty=tapeDirty=true;$('cal').hidden=true});
+// watchdog: warn when data stalls, reconnect when it stops
+setInterval(()=>{if(S.demo||!S.socks.length||!S.lastMsg)return;const a=Date.now()-S.lastMsg;
+  if(a>20000)connect();else if(a>8000)status('البيانات متأخرة…','demo');else if($('stx').textContent!=='مباشر')status('مباشر','on')},2000);
+window.radarResume=()=>{if(!S.demo&&(!S.lastMsg||Date.now()-S.lastMsg>5000))connect()};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')window.radarResume()});$('demoBtn').onclick=startDemo;
 
 // drag to pan price, double-tap to re-centre
 const hc=$('heat');let dragY=null,dragOff=0,lastTap=0;
