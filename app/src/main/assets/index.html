@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0b0f14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>رادار السيولة</title>
+<meta name="claude:search" content="A dark mobile order-flow trading screen for Bitcoin and Ethereum, similar to Bookmap. It shows a live liquidity heatmap of the order book, trade bubbles, a price ladder, cumulative volume delta, a footprint chart and a big-trades tape, using free Binance market data.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0f14;--panel:#111821;--line:#1e2935;--ink:#e6edf3;--dim:#8796a5;--g:#22c55e;--r:#ef4444;--y:#facc15;--c:#22d3ee;color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.4 "IBM Plex Sans Arabic",system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.num{font-family:"IBM Plex Mono",ui-monospace,monospace;direction:ltr;unicode-bidi:isolate}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.seg{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{min-height:38px;padding:0 14px;border-radius:7px;font-weight:600;color:var(--dim);font-family:"IBM Plex Mono",monospace}
+.seg button[aria-pressed=true]{background:#1f2b38;color:var(--ink)}
+.st{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:#64748b;flex:none}
+.dot.on{background:var(--g);box-shadow:0 0 8px var(--g)}
+.dot.demo{background:var(--y)}
+.px{margin-inline-start:auto;text-align:end}
+#price{font-size:20px;font-weight:600;transition:color .2s}
+#sub{font-size:11px;color:var(--dim)}
+nav{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line)}
+nav button{flex:1;min-height:40px;border-radius:8px;color:var(--dim);font-weight:600;font-size:14px}
+nav button[aria-selected=true]{background:#16202b;color:var(--ink);box-shadow:inset 0 -2px 0 var(--c)}
+</style>
+<header>
+  <div class="seg" role="group" aria-label="العملة">
+    <button id="bBTC" aria-pressed="true">BTC</button>
+    <button id="bETH" aria-pressed="false">ETH</button>
+  </div>
+  <div class="st"><span class="dot" id="dot"></span><span id="stx">جارٍ الاتصال…</span></div>
+  <div class="px"><div id="price" class="num">—</div><div id="sub" class="num">—</div></div>
+</header>
+<nav role="tablist">
+  <button role="tab" id="t-heat" aria-selected="true">الخريطة الحرارية</button>
+  <button role="tab" id="t-fp" aria-selected="false">فوتبرنت</button>
+  <button role="tab" id="t-tape" aria-selected="false">الصفقات الكبيرة</button>
+</nav>
+
+<style>
+main{position:relative;flex:1;min-height:0}
+.pane{position:absolute;inset:0;display:none}
+.pane.on{display:block}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+.tools{position:absolute;left:8px;bottom:8px;display:flex;gap:6px;direction:ltr}
+.tools button{width:42px;height:42px;border-radius:10px;background:rgba(17,24,33,.85);border:1px solid var(--line);font-size:17px;font-weight:600}
+#fail{position:absolute;inset:0;display:grid;place-items:center;background:rgba(11,15,20,.92);padding:24px;text-align:center;z-index:5}
+#fail[hidden]{display:none}
+#fail h2{margin:0 0 8px;font-size:19px}
+#fail p{margin:0 0 18px;color:var(--dim);max-width:34ch}
+.btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.btns button{min-height:44px;padding:0 18px;border-radius:10px;font-weight:600;border:1px solid var(--line);background:#16202b}
+.btns button.pri{background:var(--c);color:#04222a;border-color:var(--c)}
+#p-tape{overflow:auto;padding:10px 10px 16px}
+.thr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;font-size:13px;color:var(--dim)}
+.thr button{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);font-family:"IBM Plex Mono",monospace;font-size:13px}
+.thr button[aria-pressed=true]{border-color:var(--c);color:var(--c);background:rgba(34,211,238,.08)}
+.tr{display:grid;grid-template-columns:4.6em 3.2em minmax(0,1fr) minmax(0,1fr) 4.6em;gap:6px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);font-size:13px}
+.tr .s{font-weight:700;border-radius:6px;text-align:center;padding:2px 0;font-size:12px}
+.tr .b{background:rgba(34,197,94,.15);color:var(--g)}
+.tr .x{background:rgba(239,68,68,.15);color:var(--r)}
+.tr .v{font-weight:600;text-align:end}
+.tr.big .v{color:var(--y)}
+.empty{color:var(--dim);text-align:center;padding:40px 10px}
+.foot{color:var(--dim);font-size:11.5px;margin-top:14px;text-align:center}
+</style>
+<main>
+  <div class="pane on" id="p-heat">
+    <canvas id="heat" dir="ltr" aria-label="خريطة السيولة الحرارية"></canvas>
+    <div class="tools">
+      <button id="zIn" aria-label="تكبير">＋</button>
+      <button id="zOut" aria-label="تصغير">−</button>
+      <button id="cen" aria-label="توسيط السعر">⌖</button>
+      <button id="spd" aria-label="سرعة الزمن" class="num">2x</button>
+    </div>
+  </div>
+  <div class="pane" id="p-fp"><canvas id="fpc" dir="ltr" aria-label="رسم فوتبرنت"></canvas></div>
+  <div class="pane" id="p-tape">
+    <div class="thr">أقل قيمة للصفقة:
+      <button data-t="25000">25k$</button><button data-t="50000">50k$</button><button data-t="100000">100k$</button><button data-t="250000">250k$</button>
+    </div>
+    <div id="tlist"></div>
+    <div class="foot">أداة تعليمية، وليست نصيحة استثمارية. البيانات مجانية من سوق Binance الفوري (Spot).</div>
+  </div>
+  <div id="fail" hidden>
+    <div>
+      <h2>تعذّر الوصول إلى Binance</h2>
+      <p>قد يكون الموقع محجوبًا على شبكتك. شغّل VPN ثم أعد المحاولة، أو جرّب الواجهة ببيانات وهمية.</p>
+      <div class="btns"><button class="pri" id="retry">إعادة المحاولة</button><button id="demoBtn">وضع تجريبي</button></div>
+    </div>
+  </div>
+</main>
+
+<style>
+#bot{border-top:1px solid var(--line);background:var(--panel)}
+.cvdw{height:78px}
+.gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px 6px 8px;border-top:1px solid var(--line)}
+.g{text-align:center}
+.g svg{width:100%;max-width:86px;height:auto;display:block;margin:0 auto}
+.g b{display:block;font-size:13px;margin-top:-17px;font-weight:600}
+.g small{display:block;font-size:11px;color:var(--dim);line-height:1.25;margin-top:2px}
+@media (max-height:620px){.gauges{display:none}}
+</style>
+<section id="bot">
+  <div class="cvdw"><canvas id="cvd" dir="ltr" aria-label="منحنى الدلتا التراكمي"></canvas></div>
+  <div class="gauges" id="gauges"></div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const MONO='"IBM Plex Mono",ui-monospace,monospace';
+const R=300, MAXC=1400, SAMPLE=500;
+const HOSTS_WS=['wss://data-stream.binance.vision','wss://stream.binance.com:9443'];
+const HOSTS_REST=['https://data-api.binance.vision','https://api.binance.com'];
+
+const S={sym:'BTCUSDT',tick:0,bids:new Map(),asks:new Map(),snap:false,luid:0,buf:[],tbuf:[],
+  cols:[],cur:null,last:0,open24:0,cvd:0,cvdMax:1,prof:new Map(),fp:[],tape:[],recent:[],
+  bb:0,ba:0,bookB:new Map(),bookA:new Map(),zoom:70,off:0,colW:2,ws:null,demo:false,thr:50000,tab:'heat',gen:0,pc:0,shown:0};
+try{const p=JSON.parse(localStorage.getItem('radar')||'{}');Object.assign(S,{sym:p.sym||S.sym,thr:p.thr||S.thr,zoom:p.zoom||S.zoom,colW:p.colW||S.colW})}catch(e){}
+const save=()=>{try{localStorage.setItem('radar',JSON.stringify({sym:S.sym,thr:S.thr,zoom:S.zoom,colW:S.colW}))}catch(e){}};
+
+let dirty=true,tapeDirty=true;
+const niceTick=p=>{const raw=p*0.00008,e=10**Math.floor(Math.log10(raw)),m=raw/e;return Number(((m<1.5?1:m<3.5?2:m<7.5?5:10)*e).toPrecision(6))};
+const bk=p=>Math.floor(p/S.tick+1e-7);
+const dec=t=>Math.max(0,-Math.floor(Math.log10(t)+1e-9));
+const fq=q=>q>=1e6?(q/1e6).toFixed(1)+'M':q>=1e3?(q/1e3).toFixed(1)+'k':q>=100?q.toFixed(0):q>=10?q.toFixed(1):q>=1?q.toFixed(2):q>0?q.toFixed(3):'0';
+const fs=q=>q>=1e3?(q/1e3).toFixed(1)+'k':q>=100?q.toFixed(0):q>=10?q.toFixed(1):q>=1?q.toFixed(1):q>=0.005?q.toFixed(2).replace(/^0/,''):q>0?'·':'';
+const fusd=v=>v>=1e6?'$'+(v/1e6).toFixed(2)+'M':'$'+(v/1e3).toFixed(0)+'k';
+const hms=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false});
+const hm=T=>new Date(T).toLocaleTimeString('en-GB',{hour12:false,hour:'2-digit',minute:'2-digit'});
+const newCol=()=>({buy:0,sell:0,pv:0,p:0,liq:null,base:0,cvd:0,T:0});
+
+function reset(){
+  Object.assign(S,{tick:0,snap:false,luid:0,buf:[],tbuf:[],cols:[],cur:newCol(),last:0,open24:0,cvd:0,cvdMax:1,fp:[],tape:[],recent:[],bb:0,ba:0,off:0,shown:0});
+  S.bids.clear();S.asks.clear();S.prof.clear();S.bookB=new Map();S.bookA=new Map();
+  tapeDirty=true;dirty=true;
+}
+
+/* ---------- data in ---------- */
+function applyLv(map,arr){for(const [p,q] of arr){const P=+p,Q=+q;if(Q===0)map.delete(P);else map.set(P,Q)}}
+function onDepth(d){
+  if(!S.snap){S.buf.push(d);if(S.buf.length>300)S.buf.shift();return}
+  if(d.u<=S.luid)return;
+  applyLv(S.bids,d.b);applyLv(S.asks,d.a);
+  if(!S.tick&&d.b.length)S.tick=niceTick(+d.b[0][0]);
+}
+function onTrade(p,q,buy,T,live=true){
+  if(!S.tick&&p>0)S.tick=niceTick(p);
+  if(!S.tick)return;
+  S.last=p;S.cvd+=buy?q:-q;
+  if(live){const c=S.cur;c.p=p;if(buy)c.buy+=q;else c.sell+=q;c.pv+=p*q}
+  const b=bk(p);
+  let pr=S.prof.get(b);if(!pr){pr=[0,0];S.prof.set(b,pr)}pr[buy?1:0]+=q;
+  const m=Math.floor(T/60000)*60000;let k=S.fp[S.fp.length-1];
+  if(!k||m>k.t){k={t:m,o:p,h:p,l:p,c:p,cells:new Map(),buy:0,sell:0};S.fp.push(k);if(S.fp.length>60)S.fp.shift()}
+  else if(m<k.t){k=S.fp.find(x=>x.t===m);if(!k)return}
+  if(p>k.h)k.h=p;if(p<k.l)k.l=p;k.c=p;
+  let cell=k.cells.get(b);if(!cell){cell=[0,0];k.cells.set(b,cell)}cell[buy?1:0]+=q;
+  if(buy)k.buy+=q;else k.sell+=q;
+  S.recent.push([T,q,buy]);
+  if(p*q>=25000){S.tape.unshift({T,p,q,buy});if(S.tape.length>300)S.tape.pop();tapeDirty=true}
+  dirty=true;
+}
+async function getJSON(path){
+  for(const h of HOSTS_REST){
+    try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),6000);
+      const r=await fetch(h+path,{signal:ac.signal});clearTimeout(to);if(r.ok)return await r.json()}catch(e){}
+  }
+  return null;
+}
+async function snapshot(gen){
+  const j=await getJSON(`/api/v3/depth?symbol=${S.sym}&limit=5000`);
+  if(gen!==S.gen)return;
+  if(j){S.bids.clear();S.asks.clear();applyLv(S.bids,j.bids);applyLv(S.asks,j.asks);S.luid=j.lastUpdateId;if(!S.tick&&j.bids.length)S.tick=niceTick(+j.bids[0][0])}
+  S.snap=true;const b=S.buf;S.buf=[];for(const d of b)onDepth(d);
+}
+async function seed(gen){
+  const arr=await getJSON(`/api/v3/aggTrades?symbol=${S.sym}&limit=1000`)||[];
+  if(gen!==S.gen||!S.tbuf)return;
+  const first=S.tbuf.length?S.tbuf[0][3]:Infinity;
+  for(const x of arr)if(x.T<first)onTrade(+x.p,+x.q,!x.m,x.T,false);
+  const b=S.tbuf;S.tbuf=null;for(const x of b)onTrade(...x);
+}
+
+function status(t,cls){$('stx').textContent=t;$('dot').className='dot '+(cls||'')}
+function closeWS(){if(S.ws){S.ws.onclose=null;S.ws.onmessage=null;try{S.ws.close()}catch(e){}S.ws=null}}
+function connect(){
+  stopDemo();closeWS();S.gen++;const gen=S.gen;reset();$('fail').hidden=true;status('جارٍ الاتصال…');
+  const s=S.sym.toLowerCase(),path=`/stream?streams=${s}@depth@100ms/${s}@aggTrade/${s}@miniTicker`;
+  let hi=0,opened=false;
+  const next=()=>{
+    if(gen!==S.gen)return;
+    if(hi>=HOSTS_WS.length){status('غير متصل');$('fail').hidden=false;return}
+    let ws;try{ws=new WebSocket(HOSTS_WS[hi++]+path)}catch(e){return next()}
+    S.ws=ws;
+    const to=setTimeout(()=>{if(!opened){ws.onclose=null;try{ws.close()}catch(e){}next()}},7000);
+    ws.onopen=()=>{opened=true;clearTimeout(to);status('مباشر','on');snapshot(gen);seed(gen)};
+    ws.onmessage=e=>{
+      if(gen!==S.gen)return;
+      const m=JSON.parse(e.data),st=m.stream||'',d=m.data;
+      if(st.endsWith('@aggTrade')){const t=[+d.p,+d.q,!d.m,d.T];if(S.tbuf)S.tbuf.push(t);else onTrade(...t)}
+      else if(st.endsWith('@miniTicker'))S.open24=+d.o;
+      else if(d&&d.b)onDepth(d);
+    };
+    ws.onclose=()=>{clearTimeout(to);if(gen!==S.gen)return;
+      if(!opened)next();else{status('إعادة الاتصال…');setTimeout(()=>{if(gen===S.gen)connect()},2500)}};
+  };
+  next();
+}
+
+/* ---------- demo feed ---------- */
+let demoT=null;
+function stopDemo(){clearInterval(demoT);demoT=null;S.demo=false}
+function startDemo(){
+  stopDemo();closeWS();S.gen++;reset();$('fail').hidden=true;
+  S.demo=true;status('بيانات وهمية','demo');
+  const btc=S.sym==='BTCUSDT';let p=btc?98000:3600;const t=niceTick(p);
+  S.tick=t;S.snap=true;S.tbuf=null;S.open24=p*0.985;
+  const unit=btc?0.35:6,walls=[];
+  for(let i=0;i<10;i++)walls.push({p:Math.round((p+(Math.random()*2-1)*40*t)/t)*t,q:unit*(25+Math.random()*60),life:200+Math.random()*900});
+  let drift=0,tk=0;
+  demoT=setInterval(()=>{
+    tk++;drift=drift*0.97+(Math.random()-.5)*0.25;p+=drift*t*0.12+(Math.random()-.5)*t*0.12;
+    S.bids.clear();S.asks.clear();
+    for(let i=1;i<=160;i++){
+      S.bids.set(+(p-i*t*.5).toFixed(2),unit*(0.2+Math.random()*0.9)*(1+i/50));
+      S.asks.set(+(p+i*t*.5).toFixed(2),unit*(0.2+Math.random()*0.9)*(1+i/50));
+    }
+    for(const w of walls){
+      w.life--;if(w.life<0){w.p=Math.round((p+(Math.random()*2-1)*40*t)/t)*t;w.q=unit*(25+Math.random()*60);w.life=200+Math.random()*900}
+      if(Math.abs(w.p-p)<t*.6)w.q*=0.93;
+      (w.p<p?S.bids:S.asks).set(+w.p.toFixed(2),w.q);
+    }
+    const n=Math.floor(Math.random()*5);
+    for(let i=0;i<n;i++){
+      const buy=Math.random()<0.5+drift*0.6,big=Math.random()<0.02;
+      const q=unit*(big?8+Math.random()*25:-Math.log(Math.random())*0.6)*(btc?1:1);
+      onTrade(+(p+(buy?1:-1)*Math.random()*t*.3).toFixed(2),q,buy,Date.now());
+    }
+  },100);
+}
+
+/* ---------- sampling ---------- */
+function sample(){
+  if(!S.tick)return;
+  const t=S.tick,B=new Map(),A=new Map();let bb=0,ba=Infinity;
+  for(const [p,q] of S.bids){if(p>bb)bb=p;const k=bk(p);B.set(k,(B.get(k)||0)+q)}
+  for(const [p,q] of S.asks){if(p<ba)ba=p;const k=bk(p);A.set(k,(A.get(k)||0)+q)}
+  S.bookB=B;S.bookA=A;S.bb=bb;S.ba=ba===Infinity?0:ba;
+  const ref=S.last||(bb&&S.ba?(bb+S.ba)/2:0);if(!ref)return;
+  const base=bk(ref)-R,liq=new Float32Array(2*R);
+  for(const [k,q] of B){const i=k-base;if(i>=0&&i<2*R)liq[i]+=q}
+  for(const [k,q] of A){const i=k-base;if(i>=0&&i<2*R)liq[i]+=q}
+  const c=S.cur;Object.assign(c,{liq,base,cvd:S.cvd,T:Date.now()});if(!c.p)c.p=ref;
+  S.cols.push(c);if(S.cols.length>MAXC)S.cols.shift();S.cur=newCol();
+  if(++S.pc%20===0){const lo=ref*.92,hi=ref*1.08;for(const p of [...S.bids.keys()])if(p<lo)S.bids.delete(p);for(const p of [...S.asks.keys()])if(p>hi)S.asks.delete(p)}
+  const now=Date.now();while(S.recent.length&&S.recent[0][0]<now-60000)S.recent.shift();
+  gauges();dirty=true;
+}
+
+/* ---------- gauges ---------- */
+const GN=['CVD','اختلال الدفتر','شراء · دقيقة','كبيرة · 5د'];
+$('gauges').innerHTML=GN.map((g,i)=>`<div class="g"><svg viewBox="0 0 80 46" aria-hidden="true"><path d="M8 42 A32 32 0 0 1 72 42" fill="none" stroke="#1e2935" stroke-width="6" stroke-linecap="round"/><path id="ga${i}" fill="none" stroke-width="6" stroke-linecap="round"/><line x1="40" y1="8" x2="40" y2="14" stroke="#3b4a5a" stroke-width="2"/></svg><b class="num" id="gv${i}">—</b><small>${g}</small></div>`).join('');
+const pt=a=>{const r=a*Math.PI/180;return (40+32*Math.cos(r)).toFixed(2)+' '+(42-32*Math.sin(r)).toFixed(2)};
+function setG(i,v,txt){
+  v=Math.max(-1,Math.min(1,v||0));const a1=90-v*90,el=$('ga'+i);
+  el.setAttribute('d',Math.abs(v)<0.01?'':`M${pt(90)} A32 32 0 0 ${a1<90?1:0} ${pt(a1)}`);
+  el.setAttribute('stroke',v>=0?'#22c55e':'#ef4444');
+  const b=$('gv'+i);b.textContent=txt;b.style.color=Math.abs(v)<0.02?'':v>0?'#4ade80':'#f87171';
+}
+function gauges(){
+  const t=S.tick;if(!t)return;
+  S.cvdMax=Math.max(S.cvdMax*0.9995,Math.abs(S.cvd),1e-9);
+  setG(0,S.cvd/S.cvdMax,(S.cvd>=0?'+':'-')+fq(Math.abs(S.cvd)));
+  const bbB=bk(S.bb),baB=bk(S.ba);let sb=0,sa=0;
+  for(let i=0;i<20;i++){sb+=S.bookB.get(bbB-i)||0;sa+=S.bookA.get(baB+i)||0}
+  const imb=sb+sa?(sb-sa)/(sb+sa):0;setG(1,imb,(imb>=0?'+':'')+(imb*100).toFixed(0)+'%');
+  let bv=0,sv=0;for(const [,q,b] of S.recent){if(b)bv+=q;else sv+=q}
+  const bp=bv+sv?bv/(bv+sv):.5;setG(2,(bp-.5)*2,(bp*100).toFixed(0)+'%');
+  const now=Date.now();let nb=0,ns=0;for(const x of S.tape){if(x.T<now-300000)break;if(x.p*x.q>=S.thr)x.buy?nb++:ns++}
+  setG(3,nb+ns?(nb-ns)/(nb+ns):0,nb+'/'+ns);
+}
+
+/* ---------- drawing helpers ---------- */
+function fit(c){
+  const dpr=Math.min(2,devicePixelRatio||1),w=c.clientWidth,h=c.clientHeight,W=Math.round(w*dpr),H=Math.round(h*dpr);
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+  const x=c.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);return [x,w,h];
+}
+const LUT=(()=>{
+  const st=[[0,[11,15,20]],[.12,[14,32,70]],[.3,[18,90,180]],[.5,[24,190,225]],[.68,[240,220,70]],[.84,[250,130,30]],[.95,[240,60,40]],[1,[255,240,230]]];
+  const L=new Uint8Array(768);
+  for(let i=0;i<256;i++){const v=i/255;let j=0;while(j<st.length-2&&v>st[j+1][0])j++;
+    const [a,ca]=st[j],[b,cb]=st[j+1],f=(v-a)/(b-a);for(let k=0;k<3;k++)L[i*3+k]=ca[k]+(cb[k]-ca[k])*f}
+  return L;
+})();
+const geom=W=>{const LW=Math.min(124,Math.max(98,W*.28));return {LW,PW:W-LW}};
+const off=document.createElement('canvas'),ox=off.getContext('2d');
+
+/* ---------- heatmap ---------- */
+function drawHeat(){
+  const [x,W,H]=fit($('heat'));if(!W||!H)return;
+  x.fillStyle='#0b0f14';x.fillRect(0,0,W,H);
+  if(!S.tick||!S.cols.length){x.fillStyle='#8796a5';x.font='14px "IBM Plex Sans Arabic",sans-serif';x.textAlign='center';x.fillText('بانتظار البيانات…',W/2,H/2);return}
+  const {LW,PW}=geom(W),t=S.tick,dp=dec(t),last=S.last||S.cols.at(-1).p;
+  const rows=Math.round(S.zoom),topB=bk(last)+Math.floor(rows/2)+S.off,rowH=H/rows;
+  const n=Math.min(S.cols.length,Math.floor(PW/S.colW)),cols=S.cols.slice(-n),x0=PW-n*S.colW;
+  const yP=p=>(topB+1-p/t)*rowH;
+
+  // normalise to the 97th percentile of visible liquidity
+  const vals=[];
+  for(let j=0;j<n;j+=Math.max(1,Math.floor(n/150))){const c=cols[j];for(let r=0;r<rows;r++){const i=topB-r-c.base;if(i>=0&&i<2*R){const q=c.liq[i];if(q>0)vals.push(q)}}}
+  vals.sort((a,b)=>a-b);const ref=vals.length?vals[Math.floor(vals.length*.97)]||1:1;
+  off.width=n;off.height=rows;const img=ox.createImageData(n,rows),d=img.data;
+  for(let j=0;j<n;j++){const c=cols[j];for(let r=0;r<rows;r++){
+    const i=topB-r-c.base,q=i>=0&&i<2*R?c.liq[i]:0,v=Math.min(1,Math.pow(q/ref,.55)),li=(v*255|0)*3,o=(r*n+j)*4;
+    d[o]=LUT[li];d[o+1]=LUT[li+1];d[o+2]=LUT[li+2];d[o+3]=255}}
+  ox.putImageData(img,0,0);x.imageSmoothingEnabled=false;x.drawImage(off,0,0,n,rows,x0,0,n*S.colW,H);
+
+  // time grid
+  x.font=`10px ${MONO}`;x.textAlign='center';let lastLab=-1e9,prevQ=null;
+  for(let j=0;j<n;j++){const q=Math.floor(cols[j].T/15000);if(prevQ!==null&&q!==prevQ){const xx=x0+j*S.colW;
+    x.strokeStyle='rgba(255,255,255,.08)';x.setLineDash([2,4]);x.beginPath();x.moveTo(xx,0);x.lineTo(xx,H);x.stroke();x.setLineDash([]);
+    if(xx-lastLab>70&&xx>30&&xx<PW-30){x.fillStyle='rgba(200,210,220,.55)';x.fillText(hms(cols[j].T),xx,H-6);lastLab=xx}}prevQ=q}
+
+  // traded volume profile (session), drawn against the ladder edge
+  let pm=0;const pr=[];for(let r=0;r<rows;r++){const v=S.prof.get(topB-r);pr.push(v);if(v)pm=Math.max(pm,v[0]+v[1])}
+  if(pm){const mw=PW*.22;for(let r=0;r<rows;r++){const v=pr[r];if(!v)continue;const ws=v[0]/pm*mw,wb=v[1]/pm*mw,y=r*rowH;
+    x.fillStyle='rgba(239,68,68,.35)';x.fillRect(PW-ws-wb,y,ws,Math.max(1,rowH-.5));
+    x.fillStyle='rgba(34,197,94,.35)';x.fillRect(PW-wb,y,wb,Math.max(1,rowH-.5))}}
+
+  // price line
+  x.strokeStyle='rgba(255,255,255,.9)';x.lineWidth=1.4;x.beginPath();
+  cols.forEach((c,j)=>{const xx=x0+(j+.5)*S.colW,yy=yP(c.p);j?x.lineTo(xx,yy):x.moveTo(xx,yy)});x.stroke();
+
+  // trade bubbles
+  let sum=0,cnt=0;for(const c of cols){const v=c.buy+c.sell;if(v>0){sum+=v;cnt++}}
+  const vref=cnt?sum/cnt:1;
+  for(let j=0;j<n;j++){const c=cols[j],v=c.buy+c.sell;if(!v)continue;
+    const r=Math.min(26,Math.max(1.6,Math.sqrt(v/vref)*3.2));if(r<2.2&&S.colW<2)continue;
+    const xx=x0+(j+.5)*S.colW,yy=yP(c.pv/v),buy=c.buy>=c.sell;
+    x.beginPath();x.arc(xx,yy,r,0,7);x.fillStyle=buy?'rgba(34,197,94,.82)':'rgba(239,68,68,.82)';x.fill();
+    if(r>5){x.lineWidth=1;x.strokeStyle=buy?'#0f5132':'#5c1414';x.stroke()}
+    if(r>12){x.fillStyle='#fff';x.font=`600 10px ${MONO}`;x.textAlign='center';x.fillText(fq(v),xx,yy+3.5)}}
+
+  // last price dashed line
+  const yl=yP(last);x.strokeStyle='rgba(255,255,255,.45)';x.setLineDash([5,4]);x.lineWidth=1;
+  x.beginPath();x.moveTo(0,yl);x.lineTo(PW,yl);x.stroke();x.setLineDash([]);
+
+  // ladder (DOM)
+  x.fillStyle='#0d131a';x.fillRect(PW,0,LW,H);
+  const step=Math.max(1,Math.ceil(14/rowH)),bbB=S.bb?bk(S.bb):-Infinity,baB=S.ba?bk(S.ba):Infinity,grp=[];let gm=0;
+  for(let gb=topB;gb>topB-rows;gb-=step){let a=0,b=0;for(let k=0;k<step;k++){a+=S.bookA.get(gb-k)||0;b+=S.bookB.get(gb-k)||0}
+    const side=gb-step+1>bbB?'a':gb<baB?'b':(a>=b?'a':'b'),q=side==='a'?a:b;grp.push([gb,side,q]);gm=Math.max(gm,q)}
+  x.font=`10.5px ${MONO}`;
+  for(const [gb,side,q] of grp){const y=(topB-gb)*rowH,h=step*rowH;
+    x.fillStyle=side==='a'?'rgba(239,68,68,.13)':'rgba(34,197,94,.13)';x.fillRect(PW+1,y,LW-1,h-.5);
+    if(q&&gm){x.fillStyle=side==='a'?'rgba(239,68,68,.55)':'rgba(34,197,94,.55)';x.fillRect(W-q/gm*(LW*.5),y+1,q/gm*(LW*.5),h-2)}
+    if(h>=11){x.fillStyle='#93a1ae';x.textAlign='left';x.fillText(((gb-step+1)*t).toFixed(dp),PW+5,y+h/2+3.5);
+      if(q){x.fillStyle='#e6edf3';x.textAlign='right';x.fillText(fq(q),W-4,y+h/2+3.5)}}}
+  // price tag
+  const ph=17,py=Math.max(0,Math.min(H-ph,yl-ph/2));
+  x.fillStyle='#0b0f14';x.fillRect(PW+1,py,LW-2,ph);x.strokeStyle='#22c55e';x.lineWidth=1.5;x.strokeRect(PW+1.5,py+.5,LW-3,ph-1);
+  x.fillStyle='#4ade80';x.font=`600 11px ${MONO}`;x.textAlign='center';x.fillText(last.toFixed(Math.max(dp,1)),PW+LW/2,py+12.5);
+  x.fillStyle='#1e2935';x.fillRect(PW,0,1,H);
+}
+
+/* ---------- CVD ---------- */
+function drawCVD(){
+  const [x,W,H]=fit($('cvd'));if(!W)return;x.clearRect(0,0,W,H);
+  const {LW,PW}=geom(W);
+  const colW=S.tab==='heat'?S.colW:Math.max(.5,PW/Math.max(1,S.cols.length));
+  const n=Math.min(S.cols.length,Math.floor(PW/colW)),cols=S.cols.slice(-n),x0=PW-n*colW;
+  x.fillStyle='#8796a5';x.font=`10px ${MONO}`;x.textAlign='left';x.fillText('CVD',6,13);
+  if(n<2)return;
+  let lo=Infinity,hi=-Infinity;for(const c of cols){lo=Math.min(lo,c.cvd);hi=Math.max(hi,c.cvd)}
+  if(hi-lo<1e-9){hi+=1;lo-=1}const pad=8,yv=v=>pad+(hi-v)/(hi-lo)*(H-2*pad);
+  if(lo<0&&hi>0){x.strokeStyle='rgba(255,255,255,.15)';x.setLineDash([3,3]);x.beginPath();x.moveTo(0,yv(0));x.lineTo(PW,yv(0));x.stroke();x.setLineDash([])}
+  x.beginPath();cols.forEach((c,j)=>{const xx=x0+(j+.5)*colW;j?x.lineTo(xx,yv(c.cvd)):x.moveTo(xx,yv(c.cvd))});
+  x.strokeStyle='#facc15';x.lineWidth=1.6;x.stroke();
+  const v=S.cvd;x.fillStyle='#0d131a';x.fillRect(PW,0,LW,H);x.fillStyle='#1e2935';x.fillRect(PW,0,1,H);
+  x.textAlign='center';x.fillStyle='#8796a5';x.font=`10px ${MONO}`;x.fillText('CVD',PW+LW/2,H/2-8);
+  x.fillStyle=v>=0?'#4ade80':'#f87171';x.font=`600 14px ${MONO}`;x.fillText((v>=0?'+':'-')+fq(Math.abs(v)),PW+LW/2,H/2+12);
+}
+
+/* ---------- footprint ---------- */
+const NICE=[1,2,5,10,20,50,100,200,500,1000,2000];
+function drawFP(){
+  const [x,W,H]=fit($('fpc'));if(!W||!H)return;
+  x.fillStyle='#0b0f14';x.fillRect(0,0,W,H);
+  if(!S.tick||!S.fp.length){x.fillStyle='#8796a5';x.font='14px "IBM Plex Sans Arabic",sans-serif';x.textAlign='center';x.fillText('بانتظار الصفقات…',W/2,H/2);return}
+  const AX=64,cw=Math.max(82,Math.min(130,(W-AX)/4)),n=Math.min(S.fp.length,Math.max(1,Math.floor((W-AX)/cw))),ks=S.fp.slice(-n);
+  const top=24,bot=38,ph=H-top-bot;let lo=Infinity,hi=-Infinity;for(const k of ks){lo=Math.min(lo,k.l);hi=Math.max(hi,k.h)}
+  let mi=0,ft;do{ft=S.tick*NICE[mi]}while((Math.floor(hi/ft+1e-7)-Math.floor(lo/ft+1e-7)+1)*15>ph&&++mi<NICE.length-1);
+  const fb=p=>Math.floor(p/ft+1e-7),hb=fb(hi),lb=fb(lo),nr=hb-lb+1,rh=Math.min(24,ph/nr),y0=top+(ph-nr*rh)/2,dp=dec(ft);
+  const yP=p=>y0+(hb+1-p/ft)*rh,mul=NICE[mi];
+  ks.forEach((k,j)=>{
+    const X=j*cw,cells=new Map();
+    for(const [b,v] of k.cells){const g=Math.floor(b/mul+1e-7);const c=cells.get(g)||[0,0];c[0]+=v[0];c[1]+=v[1];cells.set(g,c)}
+    let md=1e-9,mv=0,poc=null;for(const [g,c] of cells){md=Math.max(md,Math.abs(c[1]-c[0]));if(c[0]+c[1]>mv){mv=c[0]+c[1];poc=g}}
+    const fsz=Math.min(11,rh-3);x.font=`${fsz}px ${MONO}`;
+    for(const [g,c] of cells){const y=y0+(hb-g)*rh,dl=c[1]-c[0],a=.1+.6*Math.abs(dl)/md;
+      x.fillStyle=dl>=0?`rgba(34,197,94,${a})`:`rgba(239,68,68,${a})`;x.fillRect(X+10,y+.5,cw-14,rh-1);
+      if(g===poc){x.strokeStyle='#facc15';x.lineWidth=1.2;x.strokeRect(X+10.5,y+1,cw-15,rh-2)}
+      if(fsz>=7){x.fillStyle='#e6edf3';const mid=X+10+(cw-14)/2;
+        x.textAlign='right';x.fillText(fs(c[0]),mid-6,y+rh/2+fsz*.36);
+        x.textAlign='center';x.fillStyle='rgba(230,237,243,.4)';x.fillText('×',mid,y+rh/2+fsz*.36);
+        x.textAlign='left';x.fillStyle='#e6edf3';x.fillText(fs(c[1]),mid+6,y+rh/2+fsz*.36)}}
+    const up=k.c>=k.o;x.strokeStyle=up?'#22c55e':'#ef4444';x.lineWidth=1;
+    x.beginPath();x.moveTo(X+5,yP(k.h));x.lineTo(X+5,yP(k.l));x.stroke();
+    x.fillStyle=up?'#22c55e':'#ef4444';const yo=yP(k.o),yc=yP(k.c);x.fillRect(X+3,Math.min(yo,yc),4,Math.max(1.5,Math.abs(yo-yc)));
+    x.fillStyle='#8796a5';x.font=`10px ${MONO}`;x.textAlign='center';x.fillText(hm(k.t),X+cw/2+3,15);
+    const dl=k.buy-k.sell;x.fillStyle=dl>=0?'#4ade80':'#f87171';x.font=`600 11px ${MONO}`;
+    x.fillText('Δ '+(dl>=0?'+':'-')+fq(Math.abs(dl)),X+cw/2+3,H-bot+15);
+    x.fillStyle='#8796a5';x.font=`10px ${MONO}`;x.fillText('Vol '+fq(k.buy+k.sell),X+cw/2+3,H-bot+29);
+  });
+  const AXx=W-AX;x.fillStyle='#0d131a';x.fillRect(AXx,0,AX,H);x.fillStyle='#1e2935';x.fillRect(AXx,0,1,H);
+  const every=Math.max(1,Math.ceil(13/rh));x.font=`10px ${MONO}`;x.textAlign='left';x.fillStyle='#93a1ae';
+  for(let g=hb;g>=lb;g--){if((hb-g)%every)continue;x.fillText((g*ft).toFixed(dp),AXx+5,y0+(hb-g)*rh+rh/2+3.5)}
+  if(S.last){const y=yP(S.last);x.strokeStyle='rgba(255,255,255,.45)';x.setLineDash([5,4]);x.beginPath();x.moveTo(0,y);x.lineTo(AXx,y);x.stroke();x.setLineDash([]);
+    x.fillStyle='#22c55e';x.fillRect(AXx+1,y-8,AX-1,16);x.fillStyle='#04140a';x.font=`600 10.5px ${MONO}`;x.fillText(S.last.toFixed(Math.max(dec(S.tick),1)),AXx+4,y+4)}
+}
+
+/* ---------- tape ---------- */
+function renderTape(){
+  tapeDirty=false;const L=S.tape.filter(x=>x.p*x.q>=S.thr).slice(0,120);
+  $('tlist').innerHTML=L.length?L.map(x=>{const v=x.p*x.q;return `<div class="tr${v>=S.thr*4?' big':''}"><span class="num" style="color:var(--dim)">${hms(x.T)}</span><span class="s ${x.buy?'b':'x'}">${x.buy?'شراء':'بيع'}</span><span class="num">${x.p.toFixed(2)}</span><span class="num">${fq(x.q)} ${S.sym.slice(0,3)}</span><span class="num v">${fusd(v)}</span></div>`}).join('')
+    :'<div class="empty">لا توجد صفقات بهذا الحجم بعد</div>';
+}
+
+/* ---------- header ---------- */
+function drawHeader(){
+  if(!S.last)return;const el=$('price');
+  if(S.last!==S.shown){el.style.color=S.last>S.shown?'#4ade80':S.last<S.shown?'#f87171':'';S.shown=S.last;el.textContent=S.last.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+  if(S.open24){const ch=(S.last/S.open24-1)*100,s=$('sub');s.textContent=(ch>=0?'+':'')+ch.toFixed(2)+'%  24h';s.style.color=ch>=0?'#4ade80':'#f87171'}
+}
+
+/* ---------- UI ---------- */
+function setSym(s){S.sym=s;save();$('bBTC').setAttribute('aria-pressed',s==='BTCUSDT');$('bETH').setAttribute('aria-pressed',s==='ETHUSDT');$('price').textContent='—';$('sub').textContent='—';S.demo?startDemo():connect()}
+$('bBTC').onclick=()=>S.sym!=='BTCUSDT'&&setSym('BTCUSDT');
+$('bETH').onclick=()=>S.sym!=='ETHUSDT'&&setSym('ETHUSDT');
+for(const id of ['heat','fp','tape'])$('t-'+id).onclick=()=>{S.tab=id;for(const o of ['heat','fp','tape']){$('t-'+o).setAttribute('aria-selected',o===id);$('p-'+o).classList.toggle('on',o===id)}dirty=true;tapeDirty=true;if(id==='tape')renderTape()};
+$('zIn').onclick=()=>{S.zoom=Math.max(20,S.zoom*.75);save();dirty=true};
+$('zOut').onclick=()=>{S.zoom=Math.min(400,S.zoom*1.33);save();dirty=true};
+$('cen').onclick=()=>{S.off=0;dirty=true};
+const SP=[1,2,4];$('spd').textContent=S.colW+'x';
+$('spd').onclick=()=>{S.colW=SP[(SP.indexOf(S.colW)+1)%SP.length];$('spd').textContent=S.colW+'x';save();dirty=true};
+document.querySelectorAll('.thr button').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.t===S.thr);b.onclick=()=>{S.thr=+b.dataset.t;save();document.querySelectorAll('.thr button').forEach(o=>o.setAttribute('aria-pressed',o===b));renderTape();gauges()}});
+$('retry').onclick=connect;$('demoBtn').onclick=startDemo;
+
+// drag to pan price, double-tap to re-centre
+const hc=$('heat');let dragY=null,dragOff=0,lastTap=0;
+hc.addEventListener('pointerdown',e=>{dragY=e.clientY;dragOff=S.off;hc.setPointerCapture(e.pointerId);const n=Date.now();if(n-lastTap<300){S.off=0;dirty=true}lastTap=n});
+hc.addEventListener('pointermove',e=>{if(dragY===null)return;const rowH=hc.clientHeight/S.zoom;S.off=dragOff+Math.round((e.clientY-dragY)/rowH);dirty=true});
+hc.addEventListener('pointerup',()=>dragY=null);hc.addEventListener('pointercancel',()=>dragY=null);
+
+const ro=new ResizeObserver(()=>dirty=true);ro.observe(document.body);
+let lastDraw=0;
+function loop(ts){requestAnimationFrame(loop);if(!dirty||ts-lastDraw<66)return;dirty=false;lastDraw=ts;
+  drawHeader();if(S.tab==='heat')drawHeat();else if(S.tab==='fp')drawFP();else if(tapeDirty)renderTape();drawCVD()}
+requestAnimationFrame(loop);
+setInterval(sample,SAMPLE);
+setInterval(()=>{if(S.tab==='tape'&&tapeDirty)renderTape()},1000);
+
+$('bBTC').setAttribute('aria-pressed',S.sym==='BTCUSDT');$('bETH').setAttribute('aria-pressed',S.sym==='ETHUSDT');
+if(new URLSearchParams(location.search).has('demo'))startDemo();else connect();
+}
+</script>
+</body>
+</html>
